@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>公文自動批次辨識與整理工具</title>
+    <style>
+        :root {
+            --primary-color: #2563eb;
+            --bg-color: #f8fafc;
+            --card-bg: #ffffff;
+            --text-color: #1e293b;
+            --border-color: #e2e8f0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            line-height: 1.5;
+            margin: 0;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            text-align: center;
+            color: var(--primary-color);
+            margin-bottom: 24px;
+        }
+
+        .card {
+            background: var(--card-bg);
+            border-radius: 8px;
+            padding: 24px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+            margin-bottom: 24px;
+            border: 1px solid var(--border-color);
+        }
+
+        .config-group, .paste-area {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        label {
+            font-weight: 600;
+        }
+
+        input[type="password"] {
+            padding: 10px;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            font-size: 14px;
+        }
+
+        .drop-zone {
+            border: 2px dashed var(--primary-color);
+            background-color: #eff6ff;
+            border-radius: 8px;
+            padding: 30px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .drop-zone:hover {
+            background-color: #dbeafe;
+        }
+
+        .preview-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+            gap: 10px;
+            margin-top: 15px;
+        }
+
+        .preview-img {
+            width: 100%;
+            height: 100px;
+            object-fit: cover;
+            border-radius: 6px;
+            border: 1px solid var(--border-color);
+        }
+
+        .btn {
+            background-color: var(--primary-color);
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 14px;
+            transition: opacity 0.2s;
+        }
+
+        .btn:hover {
+            opacity: 0.9;
+        }
+
+        .btn-secondary {
+            background-color: #10b981;
+        }
+
+        .btn-clear {
+            background-color: #ef4444;
+            margin-left: 8px;
+        }
+
+        .loading {
+            display: none;
+            text-align: center;
+            margin: 16px 0;
+            font-weight: 600;
+            color: var(--primary-color);
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 16px;
+        }
+
+        th, td {
+            border: 1px solid var(--border-color);
+            padding: 12px;
+            text-align: left;
+        }
+
+        th {
+            background-color: #f1f5f9;
+        }
+
+        .actions {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>📄 公文圖片自動批次整理工具</h1>
+
+    <!-- API Settings -->
+    <div class="card">
+        <div class="config-group">
+            <label for="apiKey">設定 Google Gemini API Key：</label>
+            <input type="password" id="apiKey" placeholder="請輸入您的 Gemini API Key">
+            <small>可在 <a href="https://aistudio.google.com/" target="_blank">Google AI Studio</a> 免費申請</small>
+        </div>
+    </div>
+
+    <!-- Paste Area -->
+    <div class="card">
+        <div class="paste-area">
+            <label>貼上或批次上傳公文截圖：</label>
+            <div class="drop-zone" id="dropZone">
+                <p>按下 <strong>Ctrl + V</strong> 貼上截圖，或<strong>點擊選取多張圖片文件</strong></p>
+                <input type="file" id="fileInput" accept="image/*" multiple style="display: none;">
+                <div class="preview-grid" id="previewGrid"></div>
+            </div>
+            <div style="margin-top: 10px; display: flex; gap: 10px;">
+                <button class="btn" id="analyzeBtn" style="display: none;">開始批次辨識</button>
+                <button class="btn btn-clear" id="clearBtn" style="display: none;">清空已選圖片</button>
+            </div>
+        </div>
+        <div class="loading" id="loadingState">⏳ AI 辨識中，請稍候... (<span id="progressText">0/0</span>)</div>
+    </div>
+
+    <!-- Results Table -->
+    <div class="card" id="resultCard" style="display: none;">
+        <div class="actions">
+            <h2>辨識結果清單</h2>
+            <button class="btn btn-secondary" id="copyBtn">📋 複製表格內容 (適用於 Excel)</button>
+        </div>
+        <table id="resultTable">
+            <thead>
+                <tr>
+                    <th>序號</th>
+                    <th>發文日期</th>
+                    <th>發文字號</th>
+                    <th>主旨</th>
+                </tr>
+            </thead>
+            <tbody id="tableBody">
+                <!-- 辨識結果會插在這裡 -->
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    const apiKeyInput = document.getElementById('apiKey');
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const previewGrid = document.getElementById('previewGrid');
+    const analyzeBtn = document.getElementById('analyzeBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const loadingState = document.getElementById('loadingState');
+    const progressText = document.getElementById('progressText');
+    const resultCard = document.getElementById('resultCard');
+    const tableBody = document.getElementById('tableBody');
+    const copyBtn = document.getElementById('copyBtn');
+
+    let imageList = []; // 儲存 Base64 格式的圖片清單
+    let docCount = 0;
+
+    apiKeyInput.value = localStorage.getItem('gemini_api_key') || '';
+    apiKeyInput.addEventListener('change', () => {
+        localStorage.setItem('gemini_api_key', apiKeyInput.value.trim());
+    });
+
+    dropZone.addEventListener('click', (e) => {
+        if(e.target.tagName !== 'IMG') fileInput.click();
+    });
+
+    fileInput.addEventListener('change', (e) => {
+        handleFiles(e.target.files);
+    });
+
+    // 監聽 Ctrl+V 貼上多圖
+    window.addEventListener('paste', (e) => {
+        const items = (e.clipboardData || e.originalEvent.clipboardData).items;
+        const files = [];
+        for (let item of items) {
+            if (item.type.indexOf('image') !== -1) {
+                files.push(item.getAsFile());
+            }
+        }
+        if (files.length > 0) handleFiles(files);
+    });
+
+    function handleFiles(files) {
+        Array.from(files).forEach(file => {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const base64Data = e.target.result.split(',')[1];
+                imageList.push(base64Data);
+
+                // 新增預覽圖
+                const img = document.createElement('img');
+                img.src = e.target.result;
+                img.className = 'preview-img';
+                previewGrid.appendChild(img);
+
+                analyzeBtn.style.display = 'inline-block';
+                clearBtn.style.display = 'inline-block';
+            };
+            reader.readAsDataURL(file);
+        });
+    }
+
+    // 清空按鈕
+    clearBtn.addEventListener('click', () => {
+        imageList = [];
+        previewGrid.innerHTML = '';
+        analyzeBtn.style.display = 'none';
+        clearBtn.style.display = 'none';
+        fileInput.value = '';
+    });
+
+    // 單張 API 辨識函式
+    async function analyzeSingleImage(base64Image, apiKey) {
+        const prompt = `你是一個公文辨識助手。請讀取圖片中的公文內容，精確提取以下欄位：
+1. 發文日期 (例如：中華民國113年5月20日)
+2. 發文字號 (例如：院臺法字第1130012345號)
+3. 主旨 (完整內容)
+
+請嚴格按照以下 JSON 格式回答，不要加上 Markdown 標籤或額外文字：
+{
+  "date": "發文日期內容",
+  "docNumber": "發文字號內容",
+  "subject": "主旨內容"
+}`;
+
+        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${apiKey}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                contents: [{
+                    parts: [
+                        { text: prompt },
+                        { inline_data: { mime_type: "image/jpeg", data: base64Image } }
+                    ]
+                }]
+            })
+        });
+
+        const data = await response.json();
+        if (data.error) throw new Error(data.error.message);
+
+        const rawText = data.candidates[0].content.parts[0].text;
+        const cleanedText = rawText.replace(/```json|```/g, '').trim();
+        return JSON.parse(cleanedText);
+    }
+
+    // 批次開始辨識
+    analyzeBtn.addEventListener('click', async () => {
+        const apiKey = apiKeyInput.value.trim();
+        if (!apiKey) return alert('請先輸入 Gemini API Key！');
+        if (imageList.length === 0) return alert('請先貼上或選擇圖片！');
+
+        loadingState.style.display = 'block';
+        analyzeBtn.disabled = true;
+        resultCard.style.display = 'block';
+
+        let completed = 0;
+        progressText.innerText = `${completed}/${imageList.length}`;
+
+        for (let base64Img of imageList) {
+            try {
+                const result = await analyzeSingleImage(base64Img, apiKey);
+                docCount++;
+
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td>${docCount}</td>
+                    <td>${result.date || '未擷取到'}</td>
+                    <td>${result.docNumber || '未擷取到'}</td>
+                    <td>${result.subject || '未擷取到'}</td>
+                `;
+                tableBody.appendChild(row);
+
+            } catch (err) {
+                console.error(err);
+                docCount++;
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td>${docCount}</td>
+                    <td colspan="3" style="color: red;">辨識失敗：${err.message}</td>
+                `;
+                tableBody.appendChild(row);
+            }
+
+            completed++;
+            progressText.innerText = `${completed}/${imageList.length}`;
+        }
+
+        loadingState.style.display = 'none';
+        analyzeBtn.disabled = false;
+        
+        // 辨識完成後自動清空預覽區，方便下一批上傳
+        imageList = [];
+        previewGrid.innerHTML = '';
+        analyzeBtn.style.display = 'none';
+        clearBtn.style.display = 'none';
+    });
+
+    // 複製表格到 Excel (TAB 分隔格式)
+    copyBtn.addEventListener('click', () => {
+        const rows = document.querySelectorAll('#resultTable tr');
+        let tsvContent = '';
+
+        rows.forEach(row => {
+            const cols = row.querySelectorAll('th, td');
+            const rowData = Array.from(cols).map(c => `"${c.innerText.replace(/"/g, '""')}"`).join('\t');
+            tsvContent += rowData + '\n';
+        });
+
+        navigator.clipboard.writeText(tsvContent).then(() => {
+            alert('表格已成功複製！打開 Excel 直接 Ctrl+V 貼上即可。');
+        }).catch(err => alert('複製失敗：' + err));
+    });
+</script>
+
+</body>
+</html>
